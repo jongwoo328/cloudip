@@ -3,6 +3,7 @@ package oci
 import (
 	"cloudip/common"
 	"cloudip/ip"
+	"cloudip/ip/internal/cachetest"
 	"cloudip/ip/provider"
 	"cloudip/util"
 	"errors"
@@ -283,4 +284,11 @@ func TestOCIUpdatePublishesOnceAndSkipsFreshChecks(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestOCICacheRecovery(t *testing.T) {
+	cachetest.Recovery(t, &metadataManager, updatedData, func(dir, url string) (cachetest.Manager, string) {
+		manager := &IpDataManagerOCI{DataURI: url, DataFilePath: filepath.Join(dir, DataFile)}
+		return manager, manager.DataFilePath
+	})
 }

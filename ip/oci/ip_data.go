@@ -68,6 +68,8 @@ func (ipDataManagerOCI *IpDataManagerOCI) writeData(ociIpRangeData *IpRangeDataO
 		return err
 	}
 
+	ipDataManagerOCI.IpRange = *ociIpRangeData
+
 	signatureExpired := metadataManager.IsSignatureExpired(ociIpRangeData.LastUpdatedTimestamp)
 	metadata := common.CloudMetadata{
 		Type:        common.OCI,
@@ -79,7 +81,6 @@ func (ipDataManagerOCI *IpDataManagerOCI) writeData(ociIpRangeData *IpRangeDataO
 		util.PrintErrorTrace(err)
 		return err
 	}
-	ipDataManagerOCI.IpRange = *ociIpRangeData
 	if signatureExpired {
 		common.VerboseOutput(fmt.Sprintf("OCI IP ranges updated [%s]", ociIpRangeData.LastUpdatedTimestamp))
 	}
@@ -112,10 +113,14 @@ func (ipDataManagerOCI *IpDataManagerOCI) EnsureDataFile() error {
 		return err
 	}
 
+	ipDataManagerOCI.IpRange = IpRangeDataOCI{}
 	policy := ipDataManagerOCI.UpdatePolicy
 	if policy.NoUpdate {
 		common.VerboseOutput("OCI IP ranges update check skipped.")
 		return nil
+	}
+	if _, err := ipDataManagerOCI.LoadIpData(); err != nil {
+		return common.RepairCache(err, ipDataManagerOCI.downloadData)
 	}
 	if metadataManager.IsUpdateCheckFresh(time.Now(), policy.EffectiveTTL()) {
 		common.VerboseOutput("OCI IP ranges update check skipped; cache is fresh.")

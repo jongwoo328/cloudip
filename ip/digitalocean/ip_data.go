@@ -52,6 +52,8 @@ func (ipDataManagerDigitalOcean *IpDataManagerDigitalOcean) writeData(digitaloce
 		return err
 	}
 
+	ipDataManagerDigitalOcean.IpRange = *digitaloceanIpRangeData
+
 	signatureExpired := metadataManager.IsSignatureExpired(digitaloceanIpRangeData.signature())
 	metadata := common.CloudMetadata{
 		Type:        common.DigitalOcean,
@@ -63,7 +65,6 @@ func (ipDataManagerDigitalOcean *IpDataManagerDigitalOcean) writeData(digitaloce
 		util.PrintErrorTrace(err)
 		return err
 	}
-	ipDataManagerDigitalOcean.IpRange = *digitaloceanIpRangeData
 	if signatureExpired {
 		common.VerboseOutput("DigitalOcean IP ranges updated")
 	}
@@ -96,10 +97,14 @@ func (ipDataManagerDigitalOcean *IpDataManagerDigitalOcean) EnsureDataFile() err
 		return err
 	}
 
+	ipDataManagerDigitalOcean.IpRange = IpRangeDataDigitalOcean{}
 	policy := ipDataManagerDigitalOcean.UpdatePolicy
 	if policy.NoUpdate {
 		common.VerboseOutput("DigitalOcean IP ranges update check skipped.")
 		return nil
+	}
+	if _, err := ipDataManagerDigitalOcean.LoadIpData(); err != nil {
+		return common.RepairCache(err, ipDataManagerDigitalOcean.downloadData)
 	}
 	if metadataManager.IsUpdateCheckFresh(time.Now(), policy.EffectiveTTL()) {
 		common.VerboseOutput("DigitalOcean IP ranges update check skipped; cache is fresh.")

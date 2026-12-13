@@ -2,6 +2,7 @@ package azure
 
 import (
 	"cloudip/common"
+	"cloudip/ip/internal/cachetest"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -131,4 +132,11 @@ func TestAzureInvalidCacheDoesNotHideUpdateError(t *testing.T) {
 	if err := manager.useCacheIfUpdateFails(failure); !errors.Is(err, failure) {
 		t.Fatalf("update failure hidden by invalid cache: %v", err)
 	}
+}
+
+func TestAzureCacheRecovery(t *testing.T) {
+	cachetest.Recovery(t, &metadataManager, `{"changeNumber":2,"values":[{"properties":{"addressPrefixes":["10.0.0.0/8","2001:db8::/32"]}}]}`, func(dir, url string) (cachetest.Manager, string) {
+		manager := &IpDataManagerAzure{DataURI: url, DataFilePath: filepath.Join(dir, DataFile)}
+		return manager, manager.DataFilePath
+	})
 }

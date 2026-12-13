@@ -77,6 +77,8 @@ func (m *IpDataManagerCloudflare) writeData(data *ipListResponseCloudflare) erro
 		return err
 	}
 
+	m.IpRange = ranges
+
 	signatureExpired := metadataManager.IsSignatureExpired(signature)
 	metadata := common.CloudMetadata{
 		Type:        common.Cloudflare,
@@ -137,10 +139,14 @@ func (m *IpDataManagerCloudflare) EnsureDataFile() error {
 }
 
 func (m *IpDataManagerCloudflare) checkForUpdate() error {
+	m.IpRange = IpRangeDataCloudflare{}
 	policy := m.UpdatePolicy
 	if policy.NoUpdate {
 		common.VerboseOutput("Cloudflare IP ranges update check skipped.")
 		return nil
+	}
+	if _, err := m.LoadIpData(); err != nil {
+		return common.RepairCache(err, m.downloadData)
 	}
 	if metadataManager.IsUpdateCheckFresh(time.Now(), policy.EffectiveTTL()) {
 		common.VerboseOutput("Cloudflare IP ranges update check skipped; cache is fresh.")

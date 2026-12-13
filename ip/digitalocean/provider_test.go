@@ -3,6 +3,7 @@ package digitalocean
 import (
 	"cloudip/common"
 	"cloudip/ip"
+	"cloudip/ip/internal/cachetest"
 	"cloudip/ip/provider"
 	"errors"
 	"net"
@@ -296,4 +297,11 @@ func TestDigitalOceanUpdatePublishesOnceAndSkipsFreshChecks(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestDigitalOceanCacheRecovery(t *testing.T) {
+	cachetest.Recovery(t, &metadataManager, updatedData, func(dir, url string) (cachetest.Manager, string) {
+		manager := &IpDataManagerDigitalOcean{DataURI: url, DataFilePath: filepath.Join(dir, DataFile)}
+		return manager, manager.DataFilePath
+	})
 }

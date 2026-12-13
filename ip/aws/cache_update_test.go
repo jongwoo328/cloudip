@@ -2,6 +2,7 @@ package aws
 
 import (
 	"cloudip/common"
+	"cloudip/ip/internal/cachetest"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -131,4 +132,11 @@ func TestAwsInvalidCacheDoesNotHideUpdateError(t *testing.T) {
 	if err := manager.useCacheIfUpdateFails(failure); !errors.Is(err, failure) {
 		t.Fatalf("update failure hidden by invalid cache: %v", err)
 	}
+}
+
+func TestAWSCacheRecovery(t *testing.T) {
+	cachetest.Recovery(t, &metadataManager, `{"syncToken":"new","prefixes":[{"ip_prefix":"10.0.0.0/8"}],"ipv6_prefixes":[{"ipv6_prefix":"2001:db8::/32"}]}`, func(dir, url string) (cachetest.Manager, string) {
+		manager := &IpDataManagerAws{DataURI: url, DataFilePath: filepath.Join(dir, DataFile)}
+		return manager, manager.DataFilePath
+	})
 }

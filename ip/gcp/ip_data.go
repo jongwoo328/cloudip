@@ -67,6 +67,8 @@ func (ipDataManagerGcp *IpDataManagerGcp) writeData(gcpIpRangeData *IpRangeDataG
 		return err
 	}
 
+	ipDataManagerGcp.IpRange = *gcpIpRangeData
+
 	signatureExpired := metadataManager.IsSignatureExpired(gcpIpRangeData.SyncToken)
 	metadata := common.CloudMetadata{
 		Type:        common.GCP,
@@ -110,10 +112,14 @@ func (ipDataManagerGcp *IpDataManagerGcp) EnsureDataFile() error {
 		return err
 	}
 
+	ipDataManagerGcp.IpRange = IpRangeDataGcp{}
 	policy := ipDataManagerGcp.UpdatePolicy
 	if policy.NoUpdate {
 		common.VerboseOutput("GCP IP ranges update check skipped.")
 		return nil
+	}
+	if _, err := ipDataManagerGcp.LoadIpData(); err != nil {
+		return common.RepairCache(err, ipDataManagerGcp.downloadData)
 	}
 	if metadataManager.IsUpdateCheckFresh(time.Now(), policy.EffectiveTTL()) {
 		common.VerboseOutput("GCP IP ranges update check skipped; cache is fresh.")
