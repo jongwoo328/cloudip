@@ -85,10 +85,7 @@ func (ipDataManagerVultr *IpDataManagerVultr) SetUpdatePolicy(policy common.Upda
 }
 
 func (ipDataManagerVultr *IpDataManagerVultr) EnsureDataFile() error {
-	if err := metadataManager.Ensure(); err != nil {
-		return err
-	}
-	if err := metadataManager.Read(); err != nil {
+	if err := metadataManager.PrepareForUpdate(ipDataManagerVultr.UpdatePolicy); err != nil {
 		return err
 	}
 

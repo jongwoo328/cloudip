@@ -92,10 +92,7 @@ func (ipDataManagerOCI *IpDataManagerOCI) SetUpdatePolicy(policy common.UpdatePo
 }
 
 func (ipDataManagerOCI *IpDataManagerOCI) EnsureDataFile() error {
-	if err := metadataManager.Ensure(); err != nil {
-		return err
-	}
-	if err := metadataManager.Read(); err != nil {
+	if err := metadataManager.PrepareForUpdate(ipDataManagerOCI.UpdatePolicy); err != nil {
 		return err
 	}
 

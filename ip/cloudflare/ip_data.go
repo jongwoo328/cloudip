@@ -100,7 +100,7 @@ func (m *IpDataManagerCloudflare) SetUpdatePolicy(policy common.UpdatePolicy) {
 }
 
 func (m *IpDataManagerCloudflare) EnsureDataFile() error {
-	if err := metadataManager.Ensure(); err != nil {
+	if err := metadataManager.PrepareForUpdate(m.UpdatePolicy); err != nil {
 		return err
 	}
 	snapshotExists, err := m.hasSnapshot()
@@ -108,13 +108,7 @@ func (m *IpDataManagerCloudflare) EnsureDataFile() error {
 		return err
 	}
 	if snapshotExists {
-		if err := metadataManager.Read(); err != nil {
-			return err
-		}
 		return m.checkForUpdate()
-	}
-	if err := metadataManager.Read(); err != nil {
-		return err
 	}
 
 	v4Exists, err := util.IsFileExists(m.DataFilePathV4)
