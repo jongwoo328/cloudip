@@ -102,3 +102,27 @@ func captureStdout(t *testing.T, fn func()) string {
 	}
 	return result.output
 }
+
+func TestCIDRTreeOverlappingPrefixes(t *testing.T) {
+	for _, tc := range []struct {
+		broad, narrow              string
+		first, last, before, after string
+	}{
+		{"192.0.2.0/24", "192.0.2.128/25", "192.0.2.0", "192.0.2.255", "192.0.1.255", "192.0.3.0"},
+		{"2001:db8::/120", "2001:db8::80/121", "2001:db8::", "2001:db8::ff", "2001:db7:ffff:ffff:ffff:ffff:ffff:ffff", "2001:db8::100"},
+	} {
+		for _, prefixes := range [][2]string{{tc.broad, tc.narrow}, {tc.narrow, tc.broad}} {
+			tree := NewCIDRTree()
+			for _, prefix := range prefixes {
+				if err := tree.AddCIDR(prefix); err != nil {
+					t.Fatal(err)
+				}
+			}
+			for ip, want := range map[string]bool{tc.first: true, tc.last: true, tc.before: false, tc.after: false} {
+				if got := tree.Match(ip); got != want {
+					t.Errorf("prefixes %v: Match(%q) = %v, want %v", prefixes, ip, got, want)
+				}
+			}
+		}
+	}
+}

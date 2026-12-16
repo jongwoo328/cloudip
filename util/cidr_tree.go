@@ -7,16 +7,14 @@ import (
 
 // CIDRTree CIDR Tree structure
 type CIDRTree struct {
-	Children map[byte]*CIDRTree // Branch to each bit
-	IsLeaf   bool               // Whether the node is end of the CIDR
-	CIDR     string             // Save CIDR string if leaf node
+	Children [2]*CIDRTree // Indexed by the next bit (0 or 1)
+	IsLeaf   bool         // Whether the node is end of the CIDR
+	CIDR     string       // Save CIDR string if leaf node
 }
 
 // NewCIDRTree Create new CIDR tree
 func NewCIDRTree() *CIDRTree {
-	return &CIDRTree{
-		Children: make(map[byte]*CIDRTree),
-	}
+	return &CIDRTree{}
 }
 
 // AddCIDR Add CIDR to tree
