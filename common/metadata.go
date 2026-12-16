@@ -9,6 +9,18 @@ import (
 	"time"
 )
 
+// PrepareForUpdate loads freshness information only when updates are allowed.
+// Offline lookups need only the provider's range files.
+func (m *MetadataManager) PrepareForUpdate(policy UpdatePolicy) error {
+	if policy.NoUpdate {
+		return nil
+	}
+	if err := m.Ensure(); err != nil {
+		return err
+	}
+	return m.Read()
+}
+
 func (m *MetadataManager) Ensure() error {
 	if m == nil || m.Metadata == nil {
 		return errors.New("metadata is not initialized")

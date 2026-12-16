@@ -90,10 +90,7 @@ func (ipDataManagerGcp *IpDataManagerGcp) SetUpdatePolicy(policy common.UpdatePo
 }
 
 func (ipDataManagerGcp *IpDataManagerGcp) EnsureDataFile() error {
-	if err := metadataManager.Ensure(); err != nil {
-		return err
-	}
-	if err := metadataManager.Read(); err != nil {
+	if err := metadataManager.PrepareForUpdate(ipDataManagerGcp.UpdatePolicy); err != nil {
 		return err
 	}
 

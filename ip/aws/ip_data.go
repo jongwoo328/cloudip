@@ -118,10 +118,7 @@ func awsSignatureFromHeaders(headers http.Header) (string, time.Time, error) {
 }
 
 func (ipDataManagerAws *IpDataManagerAws) EnsureDataFile() error {
-	if err := metadataManager.Ensure(); err != nil {
-		return err
-	}
-	if err := metadataManager.Read(); err != nil {
+	if err := metadataManager.PrepareForUpdate(ipDataManagerAws.UpdatePolicy); err != nil {
 		return err
 	}
 

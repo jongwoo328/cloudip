@@ -133,10 +133,7 @@ func (ipDataManagerAzure *IpDataManagerAzure) SetUpdatePolicy(policy common.Upda
 }
 
 func (ipDataManagerAzure *IpDataManagerAzure) EnsureDataFile() error {
-	if err := metadataManager.Ensure(); err != nil {
-		return err
-	}
-	if err := metadataManager.Read(); err != nil {
+	if err := metadataManager.PrepareForUpdate(ipDataManagerAzure.UpdatePolicy); err != nil {
 		return err
 	}
 

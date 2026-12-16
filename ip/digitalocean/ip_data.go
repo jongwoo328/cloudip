@@ -76,10 +76,7 @@ func (ipDataManagerDigitalOcean *IpDataManagerDigitalOcean) SetUpdatePolicy(poli
 }
 
 func (ipDataManagerDigitalOcean *IpDataManagerDigitalOcean) EnsureDataFile() error {
-	if err := metadataManager.Ensure(); err != nil {
-		return err
-	}
-	if err := metadataManager.Read(); err != nil {
+	if err := metadataManager.PrepareForUpdate(ipDataManagerDigitalOcean.UpdatePolicy); err != nil {
 		return err
 	}
 
