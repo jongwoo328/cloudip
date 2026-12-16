@@ -45,9 +45,9 @@ func (ipDataManagerAzure *IpDataManagerAzure) ensureDataURI() error {
 		return nil
 	}
 
-	dataURI := getDataUrl()
-	if dataURI == "" {
-		return errors.New("cannot get DataURI")
+	dataURI, err := getDataUrl()
+	if err != nil {
+		return err
 	}
 
 	ipDataManagerAzure.DataURI = dataURI
