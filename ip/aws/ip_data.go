@@ -80,6 +80,8 @@ func (ipDataManagerAws *IpDataManagerAws) downloadData() error {
 		return err
 	}
 
+	ipDataManagerAws.IpRange = data
+
 	signatureExpired := metadataManager.IsSignatureExpired(signature)
 	metadata := common.CloudMetadata{
 		Type:        common.AWS,
@@ -136,10 +138,14 @@ func (ipDataManagerAws *IpDataManagerAws) EnsureDataFile() error {
 		return err
 	}
 
+	ipDataManagerAws.IpRange = IpRangeDataAws{}
 	policy := ipDataManagerAws.UpdatePolicy
 	if policy.NoUpdate {
 		common.VerboseOutput("AWS IP ranges update check skipped.")
 		return nil
+	}
+	if _, err := ipDataManagerAws.LoadIpData(); err != nil {
+		return common.RepairCache(err, ipDataManagerAws.downloadData)
 	}
 	if metadataManager.IsUpdateCheckFresh(time.Now(), policy.EffectiveTTL()) {
 		common.VerboseOutput("AWS IP ranges update check skipped; cache is fresh.")

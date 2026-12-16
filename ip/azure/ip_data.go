@@ -110,6 +110,8 @@ func (ipDataManagerAzure *IpDataManagerAzure) downloadData() error {
 		return err
 	}
 
+	ipDataManagerAzure.IpRange = data
+
 	signatureExpired := metadataManager.IsSignatureExpired(signature)
 	metadata := common.CloudMetadata{
 		Type:        common.Azure,
@@ -150,10 +152,14 @@ func (ipDataManagerAzure *IpDataManagerAzure) EnsureDataFile() error {
 		return err
 	}
 
+	ipDataManagerAzure.IpRange = IpRangeDataAzure{}
 	policy := ipDataManagerAzure.UpdatePolicy
 	if policy.NoUpdate {
 		common.VerboseOutput("Azure IP ranges update check skipped.")
 		return nil
+	}
+	if _, err := ipDataManagerAzure.LoadIpData(); err != nil {
+		return common.RepairCache(err, ipDataManagerAzure.downloadData)
 	}
 	if metadataManager.IsUpdateCheckFresh(time.Now(), policy.EffectiveTTL()) {
 		common.VerboseOutput("Azure IP ranges update check skipped; cache is fresh.")

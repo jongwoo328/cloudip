@@ -2,6 +2,7 @@ package cloudflare
 
 import (
 	"cloudip/common"
+	"cloudip/ip/internal/cachetest"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -131,4 +132,11 @@ func TestCloudflareInvalidCacheDoesNotHideUpdateError(t *testing.T) {
 	if err := manager.useCacheIfUpdateFails(failure); !errors.Is(err, failure) {
 		t.Fatalf("update failure hidden by invalid cache: %v", err)
 	}
+}
+
+func TestCloudflareCacheRecovery(t *testing.T) {
+	cachetest.Recovery(t, &metadataManager, `{"success":true,"result":{"etag":"new","ipv4_cidrs":["10.0.0.0/8"],"ipv6_cidrs":["2001:db8::/32"]}}`, func(dir, url string) (cachetest.Manager, string) {
+		manager := &IpDataManagerCloudflare{DataURI: url, DataFilePathV4: filepath.Join(dir, DataFileV4), DataFilePathV6: filepath.Join(dir, DataFileV6)}
+		return manager, manager.snapshotPath()
+	})
 }

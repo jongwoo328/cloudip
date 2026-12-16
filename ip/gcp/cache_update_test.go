@@ -2,6 +2,7 @@ package gcp
 
 import (
 	"cloudip/common"
+	"cloudip/ip/internal/cachetest"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -131,4 +132,11 @@ func TestGcpInvalidCacheDoesNotHideUpdateError(t *testing.T) {
 	if err := manager.useCacheIfUpdateFails(failure); !errors.Is(err, failure) {
 		t.Fatalf("update failure hidden by invalid cache: %v", err)
 	}
+}
+
+func TestGCPCacheRecovery(t *testing.T) {
+	cachetest.Recovery(t, &metadataManager, `{"syncToken":"new","prefixes":[{"ipv4Prefix":"10.0.0.0/8"},{"ipv6Prefix":"2001:db8::/32"}]}`, func(dir, url string) (cachetest.Manager, string) {
+		manager := &IpDataManagerGcp{DataURI: url, DataFilePath: filepath.Join(dir, DataFile)}
+		return manager, manager.DataFilePath
+	})
 }

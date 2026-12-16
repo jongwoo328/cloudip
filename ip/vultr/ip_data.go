@@ -61,6 +61,8 @@ func (ipDataManagerVultr *IpDataManagerVultr) writeData(vultrIpRangeData *IpRang
 		return err
 	}
 
+	ipDataManagerVultr.IpRange = *vultrIpRangeData
+
 	signatureExpired := metadataManager.IsSignatureExpired(vultrIpRangeData.Updated)
 	metadata := common.CloudMetadata{
 		Type:        common.Vultr,
@@ -72,7 +74,6 @@ func (ipDataManagerVultr *IpDataManagerVultr) writeData(vultrIpRangeData *IpRang
 		util.PrintErrorTrace(err)
 		return err
 	}
-	ipDataManagerVultr.IpRange = *vultrIpRangeData
 	if signatureExpired {
 		common.VerboseOutput(fmt.Sprintf("Vultr IP ranges updated [%s]", vultrIpRangeData.Updated))
 	}
@@ -102,10 +103,14 @@ func (ipDataManagerVultr *IpDataManagerVultr) EnsureDataFile() error {
 		return err
 	}
 
+	ipDataManagerVultr.IpRange = IpRangeDataVultr{}
 	policy := ipDataManagerVultr.UpdatePolicy
 	if policy.NoUpdate {
 		common.VerboseOutput("Vultr IP ranges update check skipped.")
 		return nil
+	}
+	if _, err := ipDataManagerVultr.LoadIpData(); err != nil {
+		return common.RepairCache(err, ipDataManagerVultr.downloadData)
 	}
 	if metadataManager.IsUpdateCheckFresh(time.Now(), policy.EffectiveTTL()) {
 		common.VerboseOutput("Vultr IP ranges update check skipped; cache is fresh.")

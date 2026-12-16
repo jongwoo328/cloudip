@@ -3,6 +3,7 @@ package vultr
 import (
 	"cloudip/common"
 	"cloudip/ip"
+	"cloudip/ip/internal/cachetest"
 	"cloudip/ip/provider"
 	"cloudip/util"
 	"errors"
@@ -282,4 +283,11 @@ func TestVultrUpdatePublishesOnceAndSkipsFreshChecks(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestVultrCacheRecovery(t *testing.T) {
+	cachetest.Recovery(t, &metadataManager, updatedData, func(dir, url string) (cachetest.Manager, string) {
+		manager := &IpDataManagerVultr{DataURI: url, DataFilePath: filepath.Join(dir, DataFile)}
+		return manager, manager.DataFilePath
+	})
 }
