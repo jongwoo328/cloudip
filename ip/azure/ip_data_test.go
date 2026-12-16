@@ -1,6 +1,7 @@
 package azure
 
 import (
+	"net/http"
 	"path/filepath"
 	"sync"
 	"testing"
@@ -20,7 +21,14 @@ func TestAzureDataURLClientHasTimeout(t *testing.T) {
 }
 
 func TestAzureEnsureDataURIConcurrentAccess(t *testing.T) {
-	manager := &IpDataManagerAzure{DataURI: "https://example.com/azure.json"}
+	original := dataURLClient
+	t.Cleanup(func() { dataURLClient = original })
+	requests := 0
+	dataURLClient = &http.Client{Transport: pageTransport(func(*http.Request) (*http.Response, error) {
+		requests++
+		return downloadPage(`<section aria-label="download action"><a href="https://example.com/azure.json">Download</a></section>`), nil
+	})}
+	manager := &IpDataManagerAzure{}
 
 	const goroutines = 10
 	var wg sync.WaitGroup
@@ -41,6 +49,9 @@ func TestAzureEnsureDataURIConcurrentAccess(t *testing.T) {
 		if err != nil {
 			t.Fatalf("ensureDataURI returned unexpected error: %v", err)
 		}
+	}
+	if requests != 1 {
+		t.Fatalf("download page requests = %d, want 1", requests)
 	}
 }
 
