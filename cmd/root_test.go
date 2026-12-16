@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"cloudip/common"
 	"encoding/json"
+	"os"
 	"strings"
 	"testing"
 )
@@ -26,6 +27,34 @@ func TestVersionCmd(t *testing.T) {
 	got := strings.TrimSpace(buf.String())
 	if got != "0.8.1" {
 		t.Errorf("expected '0.8.1', got '%s'", got)
+	}
+}
+
+func TestVersionCmdDefaultStreams(t *testing.T) {
+	stderr, err := os.CreateTemp(t.TempDir(), "stderr")
+	if err != nil {
+		t.Fatal(err)
+	}
+	oldStderr, oldVersion := os.Stderr, Version
+	os.Stderr, Version = stderr, "1.2.3"
+	t.Cleanup(func() {
+		os.Stderr, Version = oldStderr, oldVersion
+		stderr.Close()
+	})
+
+	cmd, _ := newTestCmd(t)
+	cmd.SetArgs([]string{"version"})
+	stdout := captureStdout(t, func() { err = cmd.Execute() })
+	if err != nil {
+		t.Fatal(err)
+	}
+	if stdout != "1.2.3\n" {
+		t.Errorf("stdout = %q, want version followed by a newline", stdout)
+	}
+	if data, err := os.ReadFile(stderr.Name()); err != nil {
+		t.Fatal(err)
+	} else if len(data) != 0 {
+		t.Errorf("stderr = %q, want empty output", data)
 	}
 }
 
