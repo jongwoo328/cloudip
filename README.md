@@ -30,7 +30,7 @@ This project is currently under development, and features and options may change
 - **Multiple IP Check**: Check multiple IP addresses at once.
 - **IPv4 and IPv6 Support**: Supports both IPv4 and IPv6 addresses.
 - **Format Output**: Display results in various formats using the `--format` option.
-- **Cached Provider Updates**: Provider data update checks are cached for 24 hours by default.
+- **Provider Cache**: `cloudip` caches update checks for 24 hours by default and automatically tries to recover corrupt IP range files.
 
 ### Currently Supported Cloud Providers
 - **AWS**: Amazon Web Services
@@ -206,13 +206,15 @@ IP lookups require at least one IP argument: `cloudip IP [IP...]`. Use `--help` 
   ```
 
 - Skip Provider Data Updates
-  By default, `cloudip` checks provider data updates at most once every 24 hours when local data files already exist. Use `--no-update` to skip provider update checks and use only local data.
+  Use `--no-update` to look up IPs using only local IP range files, without making network requests.
   ```shell
   cloudip --no-update 54.230.176.25
   ```
-  If the required local provider data file is missing, `--no-update` returns an error instead of downloading it.
+  With this option, `cloudip` skips reading or creating the update metadata file (`.metadata.json`). Lookups still work if that file is missing or corrupt. If a provider’s IP range file is missing or invalid, that provider fails to initialize.
 
 ### Downloads and Cache Behavior
+After a successful update check, `cloudip` skips further checks for that provider for 24 hours. If a local IP range file fails validation, `cloudip` tries to download a replacement immediately, even within those 24 hours or when the upstream version is unchanged.
+
 Each data download request has a 30-second timeout, including reading the response body. This is not a timeout for the entire command; multiple providers or requests can take longer overall.
 
 If an update download or data validation fails, a valid existing cache can still be used, with diagnostics written to stderr. Failed downloads and invalid data do not overwrite the existing cache. If no usable cache is available, initialization of that provider fails.
