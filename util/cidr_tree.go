@@ -19,12 +19,15 @@ func NewCIDRTree() *CIDRTree {
 
 // AddCIDR Add CIDR to tree
 func (tree *CIDRTree) AddCIDR(cidr string) error {
-	_, ipNet, err := net.ParseCIDR(cidr)
+	ip, ipNet, err := net.ParseCIDR(cidr)
 	if err != nil {
 		return fmt.Errorf("invalid CIDR %q: %w", cidr, err)
 	}
 
-	maskSize, _ := ipNet.Mask.Size()
+	maskSize, bits := ipNet.Mask.Size()
+	if bits == 128 && (ip.To4() != nil || ipNet.IP.To4() != nil) {
+		return fmt.Errorf("IPv4-mapped IPv6 CIDR %q is unsupported", cidr)
+	}
 	binaryIP := ipToBinary(ipNet.IP, maskSize)
 
 	node := tree
