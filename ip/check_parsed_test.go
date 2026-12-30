@@ -64,6 +64,23 @@ func TestCheckCloudIP_UsesParsedProviderPath(t *testing.T) {
 	}
 }
 
+func TestDefaultProviderOrderPrefersAzureOverGCP(t *testing.T) {
+	gcp := &parsedPathMockProvider{parsedMatch: true}
+	checker := NewIPChecker(map[common.CloudProvider]provider.CloudProvider{
+		common.Azure: &parsedPathMockProvider{parsedMatch: true},
+		common.GCP:   gcp,
+	}, DefaultProviderOrder)
+
+	for _, result := range checker.Check([]string{"192.0.2.1", "2001:db8::1"}) {
+		if result.Error != nil || result.Provider != common.Azure {
+			t.Errorf("expected Azure for %s, got %q (error %v)", result.Ip, result.Provider, result.Error)
+		}
+	}
+	if gcp.initializeCalls != 0 || gcp.checkParsedCalls != 0 {
+		t.Error("GCP should be skipped after Azure matches")
+	}
+}
+
 func TestCheckCloudIP_InvalidIPShortCircuitsBeforeProviders(t *testing.T) {
 	mockProvider := &parsedPathMockProvider{
 		name:        "AWS",
