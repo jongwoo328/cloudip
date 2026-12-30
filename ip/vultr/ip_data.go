@@ -2,11 +2,11 @@ package vultr
 
 import (
 	"cloudip/common"
+	"cloudip/ip/internal/cache"
 	"cloudip/util"
 	"errors"
 	"fmt"
 	"os"
-	"time"
 )
 
 type IpDataManagerVultr struct {
@@ -63,74 +63,40 @@ func (ipDataManagerVultr *IpDataManagerVultr) writeData(vultrIpRangeData *IpRang
 
 	ipDataManagerVultr.IpRange = *vultrIpRangeData
 
-	signatureExpired := metadataManager.IsSignatureExpired(vultrIpRangeData.Updated)
-	metadata := common.CloudMetadata{
-		Type:        common.Vultr,
-		Signature:   vultrIpRangeData.Updated,
-		LastChecked: time.Now().Unix(),
-	}
-	if err := metadataManager.Write(&metadata); err != nil {
-		err = util.ErrorWithInfo(err, "error writing metadata")
-		util.PrintErrorTrace(err)
-		return err
-	}
-	if signatureExpired {
-		common.VerboseOutput(fmt.Sprintf("Vultr IP ranges updated [%s]", vultrIpRangeData.Updated))
-	}
-
-	return nil
+	return cache.RecordUpdate(metadataManager, common.Vultr, vultrIpRangeData.Updated,
+		fmt.Sprintf("Vultr IP ranges updated [%s]", vultrIpRangeData.Updated))
 }
 
 func (ipDataManagerVultr *IpDataManagerVultr) SetUpdatePolicy(policy common.UpdatePolicy) {
 	ipDataManagerVultr.UpdatePolicy = policy
 }
 
-func (ipDataManagerVultr *IpDataManagerVultr) EnsureDataFile() error {
-	if err := metadataManager.PrepareForUpdate(ipDataManagerVultr.UpdatePolicy); err != nil {
-		return err
-	}
+func (m *IpDataManagerVultr) EnsureDataFile() error {
+	m.IpRange = IpRangeDataVultr{}
+	return cache.Ensure(cache.Config{
+		Name:         "Vultr",
+		DataFilePath: m.DataFilePath,
+		Policy:       m.UpdatePolicy,
+		Metadata:     metadataManager,
+		Load: func() error {
+			_, err := m.LoadIpData()
+			return err
+		},
+		Download: m.downloadData,
+		Refresh:  m.refresh,
+	})
+}
 
-	exists, err := util.IsFileExists(ipDataManagerVultr.DataFilePath)
+func (m *IpDataManagerVultr) refresh() (bool, error) {
+	data, err := m.fetchData()
 	if err != nil {
-		return err
+		return false, err
 	}
-	if !exists {
-		common.VerboseOutput("Vultr IP ranges file does not exist.")
-		if ipDataManagerVultr.UpdatePolicy.NoUpdate {
-			return errors.New("Vultr IP ranges file does not exist and --no-update is enabled")
-		}
-		err := ipDataManagerVultr.downloadData()
-		return err
+	if !metadataManager.IsSignatureExpired(data.Updated) {
+		return false, nil
 	}
-
-	ipDataManagerVultr.IpRange = IpRangeDataVultr{}
-	policy := ipDataManagerVultr.UpdatePolicy
-	if policy.NoUpdate {
-		common.VerboseOutput("Vultr IP ranges update check skipped.")
-		return nil
-	}
-	if _, err := ipDataManagerVultr.LoadIpData(); err != nil {
-		return common.RepairCache(err, ipDataManagerVultr.downloadData)
-	}
-	if metadataManager.IsUpdateCheckFresh(time.Now(), policy.EffectiveTTL()) {
-		common.VerboseOutput("Vultr IP ranges update check skipped; cache is fresh.")
-		return nil
-	}
-
-	vultrIpRangeData, err := ipDataManagerVultr.fetchData()
-	if err != nil {
-		return ipDataManagerVultr.useCacheIfUpdateFails(err)
-	}
-	if metadataManager.IsSignatureExpired(vultrIpRangeData.Updated) {
-		common.VerboseOutput("Vultr IP ranges are outdated. Updating to the latest version...")
-		return ipDataManagerVultr.useCacheIfUpdateFails(ipDataManagerVultr.writeData(vultrIpRangeData))
-	}
-	if err := metadataManager.MarkChecked(time.Now()); err != nil {
-		return ipDataManagerVultr.useCacheIfUpdateFails(util.ErrorWithInfo(err, "error writing metadata"))
-	}
-	common.VerboseOutput("Vultr IP ranges are up-to-date.")
-
-	return nil
+	common.VerboseOutput("Vultr IP ranges are outdated. Updating to the latest version...")
+	return true, m.writeData(data)
 }
 
 func (ipDataManagerVultr *IpDataManagerVultr) LoadIpData() (*IpRangeDataVultr, error) {
@@ -171,15 +137,4 @@ var ipDataManagerVultr = &IpDataManagerVultr{
 	DataFile:     DataFile,
 	DataFilePath: DataFilePathVultr,
 	IpRange:      IpRangeDataVultr{},
-}
-
-func (m *IpDataManagerVultr) useCacheIfUpdateFails(updateErr error) error {
-	if updateErr == nil {
-		return nil
-	}
-	if _, err := m.LoadIpData(); err != nil {
-		return errors.Join(updateErr, err)
-	}
-	util.PrintErrorTrace(util.ErrorWithInfo(updateErr, "using cached Vultr IP ranges"))
-	return nil
 }

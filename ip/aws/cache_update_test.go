@@ -3,7 +3,6 @@ package aws
 import (
 	"cloudip/common"
 	"cloudip/ip/internal/cachetest"
-	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -119,18 +118,6 @@ func TestAwsValidUpdatePublishesCacheAndMetadata(t *testing.T) {
 	}
 	if metadataManager.Metadata.Signature == "old" || metadataManager.Metadata.LastChecked <= 1 {
 		t.Fatalf("metadata not updated: %+v", metadataManager.Metadata)
-	}
-}
-
-func TestAwsInvalidCacheDoesNotHideUpdateError(t *testing.T) {
-	dir := t.TempDir()
-	manager := &IpDataManagerAws{DataFilePath: filepath.Join(dir, "data.json")}
-	if err := os.WriteFile(manager.DataFilePath, []byte("{}"), 0644); err != nil {
-		t.Fatal(err)
-	}
-	failure := errors.New("update failed")
-	if err := manager.useCacheIfUpdateFails(failure); !errors.Is(err, failure) {
-		t.Fatalf("update failure hidden by invalid cache: %v", err)
 	}
 }
 

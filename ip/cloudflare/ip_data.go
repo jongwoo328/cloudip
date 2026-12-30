@@ -2,12 +2,12 @@ package cloudflare
 
 import (
 	"cloudip/common"
+	"cloudip/ip/internal/cache"
 	"cloudip/util"
 	"errors"
 	"io"
 	"os"
 	"strings"
-	"time"
 )
 
 type IpDataManagerCloudflare struct {
@@ -79,22 +79,7 @@ func (m *IpDataManagerCloudflare) writeData(data *ipListResponseCloudflare) erro
 
 	m.IpRange = ranges
 
-	signatureExpired := metadataManager.IsSignatureExpired(signature)
-	metadata := common.CloudMetadata{
-		Type:        common.Cloudflare,
-		Signature:   signature,
-		LastChecked: time.Now().Unix(),
-	}
-	if err := metadataManager.Write(&metadata); err != nil {
-		err = util.ErrorWithInfo(err, "error writing metadata")
-		util.PrintErrorTrace(err)
-		return err
-	}
-	if signatureExpired {
-		common.VerboseOutput("Cloudflare IP ranges updated")
-	}
-
-	return nil
+	return cache.RecordUpdate(metadataManager, common.Cloudflare, signature, "Cloudflare IP ranges updated")
 }
 
 func (m *IpDataManagerCloudflare) SetUpdatePolicy(policy common.UpdatePolicy) {
@@ -102,69 +87,47 @@ func (m *IpDataManagerCloudflare) SetUpdatePolicy(policy common.UpdatePolicy) {
 }
 
 func (m *IpDataManagerCloudflare) EnsureDataFile() error {
-	if err := metadataManager.PrepareForUpdate(m.UpdatePolicy); err != nil {
-		return err
-	}
-	snapshotExists, err := m.hasSnapshot()
-	if err != nil {
-		return err
-	}
-	if snapshotExists {
-		return m.checkForUpdate()
-	}
-
-	v4Exists, err := util.IsFileExists(m.DataFilePathV4)
-	if err != nil {
-		return err
-	}
-	v6Exists, err := util.IsFileExists(m.DataFilePathV6)
-	if err != nil {
-		return err
-	}
-	if !v4Exists || !v6Exists {
-		common.VerboseOutput("Cloudflare IP ranges file does not exist.")
-		if m.UpdatePolicy.NoUpdate {
-			return errors.New("Cloudflare IP ranges file does not exist and --no-update is enabled")
-		}
-		return m.downloadData()
-	}
-
-	return m.checkForUpdate()
+	m.IpRange = IpRangeDataCloudflare{}
+	return cache.Ensure(cache.Config{
+		Name:     "Cloudflare",
+		Exists:   m.cacheExists,
+		Policy:   m.UpdatePolicy,
+		Metadata: metadataManager,
+		Load: func() error {
+			_, err := m.LoadIpData()
+			return err
+		},
+		Download: m.downloadData,
+		Refresh:  m.refresh,
+	})
 }
 
-func (m *IpDataManagerCloudflare) checkForUpdate() error {
-	m.IpRange = IpRangeDataCloudflare{}
-	policy := m.UpdatePolicy
-	if policy.NoUpdate {
-		common.VerboseOutput("Cloudflare IP ranges update check skipped.")
-		return nil
+func (m *IpDataManagerCloudflare) cacheExists() (bool, error) {
+	if exists, err := m.hasSnapshot(); err != nil || exists {
+		return exists, err
 	}
-	if _, err := m.LoadIpData(); err != nil {
-		return common.RepairCache(err, m.downloadData)
+	v4, err := util.IsFileExists(m.DataFilePathV4)
+	if err != nil {
+		return false, err
 	}
-	if metadataManager.IsUpdateCheckFresh(time.Now(), policy.EffectiveTTL()) {
-		common.VerboseOutput("Cloudflare IP ranges update check skipped; cache is fresh.")
-		return nil
-	}
+	v6, err := util.IsFileExists(m.DataFilePathV6)
+	return v4 && v6, err
+}
 
+func (m *IpDataManagerCloudflare) refresh() (bool, error) {
 	data, err := m.fetchData()
 	if err != nil {
-		return m.useCacheIfUpdateFails(err)
+		return false, err
 	}
 	signature, err := data.signature()
 	if err != nil {
-		return err
+		return false, err
 	}
-	if metadataManager.IsSignatureExpired(signature) {
-		common.VerboseOutput("Cloudflare IP ranges are outdated. Updating to the latest version...")
-		return m.useCacheIfUpdateFails(m.writeData(data))
+	if !metadataManager.IsSignatureExpired(signature) {
+		return false, nil
 	}
-	if err := metadataManager.MarkChecked(time.Now()); err != nil {
-		return m.useCacheIfUpdateFails(util.ErrorWithInfo(err, "error writing metadata"))
-	}
-	common.VerboseOutput("Cloudflare IP ranges are up-to-date.")
-
-	return nil
+	common.VerboseOutput("Cloudflare IP ranges are outdated. Updating to the latest version...")
+	return true, m.writeData(data)
 }
 
 func (m *IpDataManagerCloudflare) LoadIpData() (*IpRangeDataCloudflare, error) {
@@ -218,15 +181,4 @@ var ipDataManagerCloudflare = &IpDataManagerCloudflare{
 	DataFilePathV4: DataFilePathCloudflareV4,
 	DataFilePathV6: DataFilePathCloudflareV6,
 	IpRange:        IpRangeDataCloudflare{},
-}
-
-func (m *IpDataManagerCloudflare) useCacheIfUpdateFails(updateErr error) error {
-	if updateErr == nil {
-		return nil
-	}
-	if _, err := m.LoadIpData(); err != nil {
-		return errors.Join(updateErr, err)
-	}
-	util.PrintErrorTrace(util.ErrorWithInfo(updateErr, "using cached Cloudflare IP ranges"))
-	return nil
 }

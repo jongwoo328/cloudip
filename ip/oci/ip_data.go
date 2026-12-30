@@ -2,11 +2,11 @@ package oci
 
 import (
 	"cloudip/common"
+	"cloudip/ip/internal/cache"
 	"cloudip/util"
 	"errors"
 	"fmt"
 	"os"
-	"time"
 )
 
 type IpDataManagerOCI struct {
@@ -70,74 +70,40 @@ func (ipDataManagerOCI *IpDataManagerOCI) writeData(ociIpRangeData *IpRangeDataO
 
 	ipDataManagerOCI.IpRange = *ociIpRangeData
 
-	signatureExpired := metadataManager.IsSignatureExpired(ociIpRangeData.LastUpdatedTimestamp)
-	metadata := common.CloudMetadata{
-		Type:        common.OCI,
-		Signature:   ociIpRangeData.LastUpdatedTimestamp,
-		LastChecked: time.Now().Unix(),
-	}
-	if err := metadataManager.Write(&metadata); err != nil {
-		err = util.ErrorWithInfo(err, "error writing metadata")
-		util.PrintErrorTrace(err)
-		return err
-	}
-	if signatureExpired {
-		common.VerboseOutput(fmt.Sprintf("OCI IP ranges updated [%s]", ociIpRangeData.LastUpdatedTimestamp))
-	}
-
-	return nil
+	return cache.RecordUpdate(metadataManager, common.OCI, ociIpRangeData.LastUpdatedTimestamp,
+		fmt.Sprintf("OCI IP ranges updated [%s]", ociIpRangeData.LastUpdatedTimestamp))
 }
 
 func (ipDataManagerOCI *IpDataManagerOCI) SetUpdatePolicy(policy common.UpdatePolicy) {
 	ipDataManagerOCI.UpdatePolicy = policy
 }
 
-func (ipDataManagerOCI *IpDataManagerOCI) EnsureDataFile() error {
-	if err := metadataManager.PrepareForUpdate(ipDataManagerOCI.UpdatePolicy); err != nil {
-		return err
-	}
+func (m *IpDataManagerOCI) EnsureDataFile() error {
+	m.IpRange = IpRangeDataOCI{}
+	return cache.Ensure(cache.Config{
+		Name:         "OCI",
+		DataFilePath: m.DataFilePath,
+		Policy:       m.UpdatePolicy,
+		Metadata:     metadataManager,
+		Load: func() error {
+			_, err := m.LoadIpData()
+			return err
+		},
+		Download: m.downloadData,
+		Refresh:  m.refresh,
+	})
+}
 
-	exists, err := util.IsFileExists(ipDataManagerOCI.DataFilePath)
+func (m *IpDataManagerOCI) refresh() (bool, error) {
+	data, err := m.fetchData()
 	if err != nil {
-		return err
+		return false, err
 	}
-	if !exists {
-		common.VerboseOutput("OCI IP ranges file does not exist.")
-		if ipDataManagerOCI.UpdatePolicy.NoUpdate {
-			return errors.New("OCI IP ranges file does not exist and --no-update is enabled")
-		}
-		err := ipDataManagerOCI.downloadData()
-		return err
+	if !metadataManager.IsSignatureExpired(data.LastUpdatedTimestamp) {
+		return false, nil
 	}
-
-	ipDataManagerOCI.IpRange = IpRangeDataOCI{}
-	policy := ipDataManagerOCI.UpdatePolicy
-	if policy.NoUpdate {
-		common.VerboseOutput("OCI IP ranges update check skipped.")
-		return nil
-	}
-	if _, err := ipDataManagerOCI.LoadIpData(); err != nil {
-		return common.RepairCache(err, ipDataManagerOCI.downloadData)
-	}
-	if metadataManager.IsUpdateCheckFresh(time.Now(), policy.EffectiveTTL()) {
-		common.VerboseOutput("OCI IP ranges update check skipped; cache is fresh.")
-		return nil
-	}
-
-	ociIpRangeData, err := ipDataManagerOCI.fetchData()
-	if err != nil {
-		return ipDataManagerOCI.useCacheIfUpdateFails(err)
-	}
-	if metadataManager.IsSignatureExpired(ociIpRangeData.LastUpdatedTimestamp) {
-		common.VerboseOutput("OCI IP ranges are outdated. Updating to the latest version...")
-		return ipDataManagerOCI.useCacheIfUpdateFails(ipDataManagerOCI.writeData(ociIpRangeData))
-	}
-	if err := metadataManager.MarkChecked(time.Now()); err != nil {
-		return ipDataManagerOCI.useCacheIfUpdateFails(util.ErrorWithInfo(err, "error writing metadata"))
-	}
-	common.VerboseOutput("OCI IP ranges are up-to-date.")
-
-	return nil
+	common.VerboseOutput("OCI IP ranges are outdated. Updating to the latest version...")
+	return true, m.writeData(data)
 }
 
 func (ipDataManagerOCI *IpDataManagerOCI) LoadIpData() (*IpRangeDataOCI, error) {
@@ -178,15 +144,4 @@ var ipDataManagerOCI = &IpDataManagerOCI{
 	DataFile:     DataFile,
 	DataFilePath: DataFilePathOCI,
 	IpRange:      IpRangeDataOCI{},
-}
-
-func (m *IpDataManagerOCI) useCacheIfUpdateFails(updateErr error) error {
-	if updateErr == nil {
-		return nil
-	}
-	if _, err := m.LoadIpData(); err != nil {
-		return errors.Join(updateErr, err)
-	}
-	util.PrintErrorTrace(util.ErrorWithInfo(updateErr, "using cached OCI IP ranges"))
-	return nil
 }
