@@ -25,7 +25,7 @@ func (tree *CIDRTree) AddCIDR(cidr string) error {
 	}
 
 	maskSize, bits := ipNet.Mask.Size()
-	if bits == 128 && (ip.To4() != nil || ipNet.IP.To4() != nil) {
+	if bits == 128 && ip.To4() != nil {
 		return fmt.Errorf("IPv4-mapped IPv6 CIDR %q is unsupported", cidr)
 	}
 	binaryIP := ipToBinary(ipNet.IP, maskSize)
