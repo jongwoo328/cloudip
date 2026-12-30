@@ -3,10 +3,10 @@ package digitalocean
 import (
 	"bytes"
 	"cloudip/common"
+	"cloudip/ip/internal/cache"
 	"cloudip/util"
 	"errors"
 	"os"
-	"time"
 )
 
 type IpDataManagerDigitalOcean struct {
@@ -54,74 +54,39 @@ func (ipDataManagerDigitalOcean *IpDataManagerDigitalOcean) writeData(digitaloce
 
 	ipDataManagerDigitalOcean.IpRange = *digitaloceanIpRangeData
 
-	signatureExpired := metadataManager.IsSignatureExpired(digitaloceanIpRangeData.signature())
-	metadata := common.CloudMetadata{
-		Type:        common.DigitalOcean,
-		Signature:   digitaloceanIpRangeData.signature(),
-		LastChecked: time.Now().Unix(),
-	}
-	if err := metadataManager.Write(&metadata); err != nil {
-		err = util.ErrorWithInfo(err, "error writing metadata")
-		util.PrintErrorTrace(err)
-		return err
-	}
-	if signatureExpired {
-		common.VerboseOutput("DigitalOcean IP ranges updated")
-	}
-
-	return nil
+	return cache.RecordUpdate(metadataManager, common.DigitalOcean, digitaloceanIpRangeData.signature(), "DigitalOcean IP ranges updated")
 }
 
 func (ipDataManagerDigitalOcean *IpDataManagerDigitalOcean) SetUpdatePolicy(policy common.UpdatePolicy) {
 	ipDataManagerDigitalOcean.UpdatePolicy = policy
 }
 
-func (ipDataManagerDigitalOcean *IpDataManagerDigitalOcean) EnsureDataFile() error {
-	if err := metadataManager.PrepareForUpdate(ipDataManagerDigitalOcean.UpdatePolicy); err != nil {
-		return err
-	}
+func (m *IpDataManagerDigitalOcean) EnsureDataFile() error {
+	m.IpRange = IpRangeDataDigitalOcean{}
+	return cache.Ensure(cache.Config{
+		Name:         "DigitalOcean",
+		DataFilePath: m.DataFilePath,
+		Policy:       m.UpdatePolicy,
+		Metadata:     metadataManager,
+		Load: func() error {
+			_, err := m.LoadIpData()
+			return err
+		},
+		Download: m.downloadData,
+		Refresh:  m.refresh,
+	})
+}
 
-	exists, err := util.IsFileExists(ipDataManagerDigitalOcean.DataFilePath)
+func (m *IpDataManagerDigitalOcean) refresh() (bool, error) {
+	data, err := m.fetchData()
 	if err != nil {
-		return err
+		return false, err
 	}
-	if !exists {
-		common.VerboseOutput("DigitalOcean IP ranges file does not exist.")
-		if ipDataManagerDigitalOcean.UpdatePolicy.NoUpdate {
-			return errors.New("DigitalOcean IP ranges file does not exist and --no-update is enabled")
-		}
-		err := ipDataManagerDigitalOcean.downloadData()
-		return err
+	if !metadataManager.IsSignatureExpired(data.signature()) {
+		return false, nil
 	}
-
-	ipDataManagerDigitalOcean.IpRange = IpRangeDataDigitalOcean{}
-	policy := ipDataManagerDigitalOcean.UpdatePolicy
-	if policy.NoUpdate {
-		common.VerboseOutput("DigitalOcean IP ranges update check skipped.")
-		return nil
-	}
-	if _, err := ipDataManagerDigitalOcean.LoadIpData(); err != nil {
-		return common.RepairCache(err, ipDataManagerDigitalOcean.downloadData)
-	}
-	if metadataManager.IsUpdateCheckFresh(time.Now(), policy.EffectiveTTL()) {
-		common.VerboseOutput("DigitalOcean IP ranges update check skipped; cache is fresh.")
-		return nil
-	}
-
-	digitaloceanIpRangeData, err := ipDataManagerDigitalOcean.fetchData()
-	if err != nil {
-		return ipDataManagerDigitalOcean.useCacheIfUpdateFails(err)
-	}
-	if metadataManager.IsSignatureExpired(digitaloceanIpRangeData.signature()) {
-		common.VerboseOutput("DigitalOcean IP ranges are outdated. Updating to the latest version...")
-		return ipDataManagerDigitalOcean.useCacheIfUpdateFails(ipDataManagerDigitalOcean.writeData(digitaloceanIpRangeData))
-	}
-	if err := metadataManager.MarkChecked(time.Now()); err != nil {
-		return ipDataManagerDigitalOcean.useCacheIfUpdateFails(util.ErrorWithInfo(err, "error writing metadata"))
-	}
-	common.VerboseOutput("DigitalOcean IP ranges are up-to-date.")
-
-	return nil
+	common.VerboseOutput("DigitalOcean IP ranges are outdated. Updating to the latest version...")
+	return true, m.writeData(data)
 }
 
 func (ipDataManagerDigitalOcean *IpDataManagerDigitalOcean) LoadIpData() (*IpRangeDataDigitalOcean, error) {
@@ -162,15 +127,4 @@ var ipDataManagerDigitalOcean = &IpDataManagerDigitalOcean{
 	DataFile:     DataFile,
 	DataFilePath: DataFilePathDigitalOcean,
 	IpRange:      IpRangeDataDigitalOcean{},
-}
-
-func (m *IpDataManagerDigitalOcean) useCacheIfUpdateFails(updateErr error) error {
-	if updateErr == nil {
-		return nil
-	}
-	if _, err := m.LoadIpData(); err != nil {
-		return errors.Join(updateErr, err)
-	}
-	util.PrintErrorTrace(util.ErrorWithInfo(updateErr, "using cached DigitalOcean IP ranges"))
-	return nil
 }

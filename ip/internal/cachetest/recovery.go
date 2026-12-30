@@ -20,20 +20,23 @@ type Manager interface {
 
 func Recovery(t *testing.T, metadata **common.MetadataManager, body string, newManager func(dir, url string) (Manager, string)) {
 	for _, tc := range []struct {
-		name, corrupt        string
-		fresh, fail, offline bool
+		name, corrupt                 string
+		fresh, fail, offline, changed bool
 	}{
-		{"expired", "{", false, false, false},
-		{"fresh invalid ranges", "{}", true, false, false},
-		{"failed repair", "{", false, true, false},
-		{"offline", "{", false, false, true},
+		{name: "same signature"},
+		{name: "changed signature", changed: true},
+		{name: "expired", corrupt: "{"},
+		{name: "fresh invalid ranges", corrupt: "{}", fresh: true},
+		{name: "failed repair", corrupt: "{", fail: true},
+		{name: "offline", corrupt: "{", offline: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			var gets atomic.Int32
+			var gets, heads atomic.Int32
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				w.Header().Set("Last-Modified", "Mon, 01 Jun 2026 00:00:00 GMT")
 				w.Header().Set("ETag", `"new"`)
 				if r.Method == http.MethodHead {
+					heads.Add(1)
 					if tc.offline {
 						t.Error("offline HEAD")
 					}
@@ -51,7 +54,7 @@ func Recovery(t *testing.T, metadata **common.MetadataManager, body string, newM
 			md := &common.MetadataManager{ProviderDir: dir, MetadataFilePath: filepath.Join(dir, ".metadata.json"), Metadata: &common.CloudMetadata{Type: original.Metadata.Type}}
 			*metadata = md
 			t.Cleanup(func() { *metadata = original })
-			// Seed the provider's actual signature, then corrupt only the data file.
+			// Seed the actual data file and signature using the provider download path.
 			manager, path := newManager(dir, server.URL)
 			if err := manager.EnsureDataFile(); err != nil {
 				t.Fatal(err)
@@ -64,6 +67,10 @@ func Recovery(t *testing.T, metadata **common.MetadataManager, body string, newM
 				if err := md.MarkChecked(time.Unix(1, 0)); err != nil {
 					t.Fatal(err)
 				}
+			}
+			if tc.corrupt == "" {
+				checkRefresh(t, manager, md, path, tc.changed, &heads, &gets)
+				return
 			}
 			before := *md.Metadata
 			if err := os.WriteFile(path, []byte(tc.corrupt), 0644); err != nil {
@@ -105,4 +112,43 @@ func Recovery(t *testing.T, metadata **common.MetadataManager, body string, newM
 			}
 		})
 	}
+}
+
+func checkRefresh(t *testing.T, manager Manager, md *common.MetadataManager, path string, changed bool, heads, gets *atomic.Int32) {
+	t.Helper()
+	signature := md.Metadata.Signature
+	if changed {
+		stale := *md.Metadata
+		stale.Signature = "stale"
+		if err := md.Write(&stale); err != nil {
+			t.Fatal(err)
+		}
+	}
+	before, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := manager.EnsureDataFile(); err != nil {
+		t.Fatal(err)
+	}
+	after, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	replaced := !os.SameFile(before, after)
+	if replaced != changed || md.Metadata.Signature != signature || md.Metadata.LastChecked <= 1 {
+		t.Fatalf("replaced=%v metadata=%+v", replaced, md.Metadata)
+	}
+	// Count the initial GET too. Only HEAD-based providers can skip the second GET.
+	wantHeads, wantGets := int32(0), int32(2)
+	if md.Metadata.Type == common.AWS || md.Metadata.Type == common.Azure {
+		wantHeads = 1
+		if !changed {
+			wantGets = 1
+		}
+	}
+	if heads.Load() != wantHeads || gets.Load() != wantGets {
+		t.Fatalf("HEAD/GET = %d/%d, want %d/%d", heads.Load(), gets.Load(), wantHeads, wantGets)
+	}
+
 }

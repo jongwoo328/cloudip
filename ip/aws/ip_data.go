@@ -2,6 +2,7 @@ package aws
 
 import (
 	"cloudip/common"
+	"cloudip/ip/internal/cache"
 	"cloudip/util"
 	"errors"
 	"fmt"
@@ -82,22 +83,8 @@ func (ipDataManagerAws *IpDataManagerAws) downloadData() error {
 
 	ipDataManagerAws.IpRange = data
 
-	signatureExpired := metadataManager.IsSignatureExpired(signature)
-	metadata := common.CloudMetadata{
-		Type:        common.AWS,
-		Signature:   signature,
-		LastChecked: time.Now().Unix(),
-	}
-	if err := metadataManager.Write(&metadata); err != nil {
-		err = util.ErrorWithInfo(err, "error writing metadata")
-		util.PrintErrorTrace(err)
-		return err
-	}
-	if signatureExpired {
-		common.VerboseOutput(fmt.Sprintf("AWS IP ranges updated [%s]", util.FormatToTimestamp(currentLastModified)))
-	}
-
-	return nil
+	return cache.RecordUpdate(metadataManager, common.AWS, signature,
+		fmt.Sprintf("AWS IP ranges updated [%s]", util.FormatToTimestamp(currentLastModified)))
 }
 
 func (ipDataManagerAws *IpDataManagerAws) SetUpdatePolicy(policy common.UpdatePolicy) {
@@ -119,55 +106,29 @@ func awsSignatureFromHeaders(headers http.Header) (string, time.Time, error) {
 	return signature, currentLastModified, nil
 }
 
-func (ipDataManagerAws *IpDataManagerAws) EnsureDataFile() error {
-	if err := metadataManager.PrepareForUpdate(ipDataManagerAws.UpdatePolicy); err != nil {
-		return err
-	}
+func (m *IpDataManagerAws) EnsureDataFile() error {
+	m.IpRange = IpRangeDataAws{}
+	return cache.Ensure(cache.Config{
+		Name:         "AWS",
+		DataFilePath: m.DataFilePath,
+		Policy:       m.UpdatePolicy,
+		Metadata:     metadataManager,
+		Load: func() error {
+			_, err := m.LoadIpData()
+			return err
+		},
+		Download: m.downloadData,
+		Refresh:  m.refresh,
+	})
+}
 
-	exists, err := util.IsFileExists(ipDataManagerAws.DataFilePath)
-	if err != nil {
-		return err
+func (m *IpDataManagerAws) refresh() (bool, error) {
+	expired, err := m.isExpired()
+	if err != nil || !expired {
+		return false, err
 	}
-	if !exists {
-		common.VerboseOutput("AWS IP ranges file does not exist.")
-		if ipDataManagerAws.UpdatePolicy.NoUpdate {
-			return errors.New("AWS IP ranges file does not exist and --no-update is enabled")
-		}
-		// Download the AWS IP ranges file
-		err := ipDataManagerAws.downloadData()
-		return err
-	}
-
-	ipDataManagerAws.IpRange = IpRangeDataAws{}
-	policy := ipDataManagerAws.UpdatePolicy
-	if policy.NoUpdate {
-		common.VerboseOutput("AWS IP ranges update check skipped.")
-		return nil
-	}
-	if _, err := ipDataManagerAws.LoadIpData(); err != nil {
-		return common.RepairCache(err, ipDataManagerAws.downloadData)
-	}
-	if metadataManager.IsUpdateCheckFresh(time.Now(), policy.EffectiveTTL()) {
-		common.VerboseOutput("AWS IP ranges update check skipped; cache is fresh.")
-		return nil
-	}
-
-	expired, err := ipDataManagerAws.isExpired()
-	if err != nil {
-		return ipDataManagerAws.useCacheIfUpdateFails(err)
-	}
-	if expired {
-		common.VerboseOutput("AWS IP ranges are outdated. Updating to the latest version...")
-		// update the file
-		err := ipDataManagerAws.downloadData()
-		return ipDataManagerAws.useCacheIfUpdateFails(err)
-	}
-	if err := metadataManager.MarkChecked(time.Now()); err != nil {
-		return ipDataManagerAws.useCacheIfUpdateFails(util.ErrorWithInfo(err, "error writing metadata"))
-	}
-	common.VerboseOutput("AWS IP ranges are up-to-date.")
-
-	return nil
+	common.VerboseOutput("AWS IP ranges are outdated. Updating to the latest version...")
+	return true, m.downloadData()
 }
 
 func (ipDataManagerAws *IpDataManagerAws) LoadIpData() (*IpRangeDataAws, error) {
@@ -199,15 +160,4 @@ var ipDataManagerAws = &IpDataManagerAws{
 	DataFile:     DataFile,
 	DataFilePath: DataFilePathAws,
 	IpRange:      IpRangeDataAws{},
-}
-
-func (m *IpDataManagerAws) useCacheIfUpdateFails(updateErr error) error {
-	if updateErr == nil {
-		return nil
-	}
-	if _, err := m.LoadIpData(); err != nil {
-		return errors.Join(updateErr, err)
-	}
-	util.PrintErrorTrace(util.ErrorWithInfo(updateErr, "using cached AWS IP ranges"))
-	return nil
 }

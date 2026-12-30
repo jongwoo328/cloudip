@@ -5,7 +5,6 @@ import (
 	"cloudip/ip"
 	"cloudip/ip/internal/cachetest"
 	"cloudip/ip/provider"
-	"errors"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -153,10 +152,6 @@ func TestDigitalOceanOfflineRejectsInvalidCache(t *testing.T) {
 			manager.SetUpdatePolicy(common.UpdatePolicy{NoUpdate: true})
 			if err := newDigitalOceanProvider(manager).Initialize(); err == nil {
 				t.Fatal("invalid cache accepted")
-			}
-			failure := errors.New("update failed")
-			if err := manager.useCacheIfUpdateFails(failure); !errors.Is(err, failure) {
-				t.Fatalf("update error hidden: %v", err)
 			}
 		})
 	}

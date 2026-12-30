@@ -2,11 +2,11 @@ package gcp
 
 import (
 	"cloudip/common"
+	"cloudip/ip/internal/cache"
 	"cloudip/util"
 	"errors"
 	"fmt"
 	"os"
-	"time"
 )
 
 type IpDataManagerGcp struct {
@@ -69,74 +69,40 @@ func (ipDataManagerGcp *IpDataManagerGcp) writeData(gcpIpRangeData *IpRangeDataG
 
 	ipDataManagerGcp.IpRange = *gcpIpRangeData
 
-	signatureExpired := metadataManager.IsSignatureExpired(gcpIpRangeData.SyncToken)
-	metadata := common.CloudMetadata{
-		Type:        common.GCP,
-		Signature:   gcpIpRangeData.SyncToken,
-		LastChecked: time.Now().Unix(),
-	}
-	if err := metadataManager.Write(&metadata); err != nil {
-		err = util.ErrorWithInfo(err, "error writing metadata")
-		util.PrintErrorTrace(err)
-		return err
-	}
-	if signatureExpired {
-		common.VerboseOutput(fmt.Sprintf("GCP IP ranges updated [%s]", gcpIpRangeData.CreationTime))
-	}
-
-	return nil
+	return cache.RecordUpdate(metadataManager, common.GCP, gcpIpRangeData.SyncToken,
+		fmt.Sprintf("GCP IP ranges updated [%s]", gcpIpRangeData.CreationTime))
 }
 
 func (ipDataManagerGcp *IpDataManagerGcp) SetUpdatePolicy(policy common.UpdatePolicy) {
 	ipDataManagerGcp.UpdatePolicy = policy
 }
 
-func (ipDataManagerGcp *IpDataManagerGcp) EnsureDataFile() error {
-	if err := metadataManager.PrepareForUpdate(ipDataManagerGcp.UpdatePolicy); err != nil {
-		return err
-	}
+func (m *IpDataManagerGcp) EnsureDataFile() error {
+	m.IpRange = IpRangeDataGcp{}
+	return cache.Ensure(cache.Config{
+		Name:         "GCP",
+		DataFilePath: m.DataFilePath,
+		Policy:       m.UpdatePolicy,
+		Metadata:     metadataManager,
+		Load: func() error {
+			_, err := m.LoadIpData()
+			return err
+		},
+		Download: m.downloadData,
+		Refresh:  m.refresh,
+	})
+}
 
-	exists, err := util.IsFileExists(ipDataManagerGcp.DataFilePath)
+func (m *IpDataManagerGcp) refresh() (bool, error) {
+	data, err := m.fetchData()
 	if err != nil {
-		return err
+		return false, err
 	}
-	if !exists {
-		common.VerboseOutput("GCP IP ranges file does not exist.")
-		if ipDataManagerGcp.UpdatePolicy.NoUpdate {
-			return errors.New("GCP IP ranges file does not exist and --no-update is enabled")
-		}
-		err := ipDataManagerGcp.downloadData()
-		return err
+	if !metadataManager.IsSignatureExpired(data.SyncToken) {
+		return false, nil
 	}
-
-	ipDataManagerGcp.IpRange = IpRangeDataGcp{}
-	policy := ipDataManagerGcp.UpdatePolicy
-	if policy.NoUpdate {
-		common.VerboseOutput("GCP IP ranges update check skipped.")
-		return nil
-	}
-	if _, err := ipDataManagerGcp.LoadIpData(); err != nil {
-		return common.RepairCache(err, ipDataManagerGcp.downloadData)
-	}
-	if metadataManager.IsUpdateCheckFresh(time.Now(), policy.EffectiveTTL()) {
-		common.VerboseOutput("GCP IP ranges update check skipped; cache is fresh.")
-		return nil
-	}
-
-	gcpIpRangeData, err := ipDataManagerGcp.fetchData()
-	if err != nil {
-		return ipDataManagerGcp.useCacheIfUpdateFails(err)
-	}
-	if metadataManager.IsSignatureExpired(gcpIpRangeData.SyncToken) {
-		common.VerboseOutput("GCP IP ranges are outdated. Updating to the latest version...")
-		return ipDataManagerGcp.useCacheIfUpdateFails(ipDataManagerGcp.writeData(gcpIpRangeData))
-	}
-	if err := metadataManager.MarkChecked(time.Now()); err != nil {
-		return ipDataManagerGcp.useCacheIfUpdateFails(util.ErrorWithInfo(err, "error writing metadata"))
-	}
-	common.VerboseOutput("GCP IP ranges are up-to-date.")
-
-	return nil
+	common.VerboseOutput("GCP IP ranges are outdated. Updating to the latest version...")
+	return true, m.writeData(data)
 }
 
 func (ipDataManagerGcp *IpDataManagerGcp) LoadIpData() (*IpRangeDataGcp, error) {
@@ -177,15 +143,4 @@ var ipDataManagerGcp = &IpDataManagerGcp{
 	DataFile:     DataFile,
 	DataFilePath: DataFilePathGcp,
 	IpRange:      IpRangeDataGcp{},
-}
-
-func (m *IpDataManagerGcp) useCacheIfUpdateFails(updateErr error) error {
-	if updateErr == nil {
-		return nil
-	}
-	if _, err := m.LoadIpData(); err != nil {
-		return errors.Join(updateErr, err)
-	}
-	util.PrintErrorTrace(util.ErrorWithInfo(updateErr, "using cached GCP IP ranges"))
-	return nil
 }

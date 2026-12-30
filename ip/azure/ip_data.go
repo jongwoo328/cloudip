@@ -2,8 +2,8 @@ package azure
 
 import (
 	"cloudip/common"
+	"cloudip/ip/internal/cache"
 	"cloudip/util"
-	"errors"
 	"fmt"
 	"os"
 	"sync"
@@ -112,75 +112,37 @@ func (ipDataManagerAzure *IpDataManagerAzure) downloadData() error {
 
 	ipDataManagerAzure.IpRange = data
 
-	signatureExpired := metadataManager.IsSignatureExpired(signature)
-	metadata := common.CloudMetadata{
-		Type:        common.Azure,
-		Signature:   signature,
-		LastChecked: time.Now().Unix(),
-	}
-	if err := metadataManager.Write(&metadata); err != nil {
-		err = util.ErrorWithInfo(err, "error writing metadata")
-		util.PrintErrorTrace(err)
-		return err
-	}
-	if signatureExpired {
-		common.VerboseOutput(fmt.Sprintf("Azure IP ranges updated [%s]", util.FormatToTimestamp(currentLastModified)))
-	}
-
-	return nil
+	return cache.RecordUpdate(metadataManager, common.Azure, signature,
+		fmt.Sprintf("Azure IP ranges updated [%s]", util.FormatToTimestamp(currentLastModified)))
 }
 
 func (ipDataManagerAzure *IpDataManagerAzure) SetUpdatePolicy(policy common.UpdatePolicy) {
 	ipDataManagerAzure.UpdatePolicy = policy
 }
 
-func (ipDataManagerAzure *IpDataManagerAzure) EnsureDataFile() error {
-	if err := metadataManager.PrepareForUpdate(ipDataManagerAzure.UpdatePolicy); err != nil {
-		return err
-	}
+func (m *IpDataManagerAzure) EnsureDataFile() error {
+	m.IpRange = IpRangeDataAzure{}
+	return cache.Ensure(cache.Config{
+		Name:         "Azure",
+		DataFilePath: m.DataFilePath,
+		Policy:       m.UpdatePolicy,
+		Metadata:     metadataManager,
+		Load: func() error {
+			_, err := m.LoadIpData()
+			return err
+		},
+		Download: m.downloadData,
+		Refresh:  m.refresh,
+	})
+}
 
-	exists, err := util.IsFileExists(ipDataManagerAzure.DataFilePath)
-	if err != nil {
-		return err
+func (m *IpDataManagerAzure) refresh() (bool, error) {
+	expired, err := m.isExpired()
+	if err != nil || !expired {
+		return false, err
 	}
-	if !exists {
-		common.VerboseOutput("Azure IP ranges file does not exist.")
-		if ipDataManagerAzure.UpdatePolicy.NoUpdate {
-			return errors.New("Azure IP ranges file does not exist and --no-update is enabled")
-		}
-		err := ipDataManagerAzure.downloadData()
-		return err
-	}
-
-	ipDataManagerAzure.IpRange = IpRangeDataAzure{}
-	policy := ipDataManagerAzure.UpdatePolicy
-	if policy.NoUpdate {
-		common.VerboseOutput("Azure IP ranges update check skipped.")
-		return nil
-	}
-	if _, err := ipDataManagerAzure.LoadIpData(); err != nil {
-		return common.RepairCache(err, ipDataManagerAzure.downloadData)
-	}
-	if metadataManager.IsUpdateCheckFresh(time.Now(), policy.EffectiveTTL()) {
-		common.VerboseOutput("Azure IP ranges update check skipped; cache is fresh.")
-		return nil
-	}
-
-	expired, err := ipDataManagerAzure.isExpired()
-	if err != nil {
-		return ipDataManagerAzure.useCacheIfUpdateFails(err)
-	}
-	if expired {
-		common.VerboseOutput("Azure IP ranges are outdated. Updating to the latest version...")
-		err := ipDataManagerAzure.downloadData()
-		return ipDataManagerAzure.useCacheIfUpdateFails(err)
-	}
-	if err := metadataManager.MarkChecked(time.Now()); err != nil {
-		return ipDataManagerAzure.useCacheIfUpdateFails(util.ErrorWithInfo(err, "error writing metadata"))
-	}
-	common.VerboseOutput("Azure IP ranges are up-to-date.")
-
-	return nil
+	common.VerboseOutput("Azure IP ranges are outdated. Updating to the latest version...")
+	return true, m.downloadData()
 }
 
 func (ipDataManagerAzure *IpDataManagerAzure) LoadIpData() (*IpRangeDataAzure, error) {
@@ -211,15 +173,4 @@ var ipDataManagerAzure = &IpDataManagerAzure{
 	DataFile:     DataFile,
 	DataFilePath: DataFilePathAzure,
 	IpRange:      IpRangeDataAzure{},
-}
-
-func (m *IpDataManagerAzure) useCacheIfUpdateFails(updateErr error) error {
-	if updateErr == nil {
-		return nil
-	}
-	if _, err := m.LoadIpData(); err != nil {
-		return errors.Join(updateErr, err)
-	}
-	util.PrintErrorTrace(util.ErrorWithInfo(updateErr, "using cached Azure IP ranges"))
-	return nil
 }
