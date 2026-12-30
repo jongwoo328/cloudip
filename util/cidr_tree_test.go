@@ -126,3 +126,47 @@ func TestCIDRTreeOverlappingPrefixes(t *testing.T) {
 		}
 	}
 }
+
+func TestAddCIDRRejectsIPv4MappedIPv6WithoutPanic(t *testing.T) {
+	tree := NewCIDRTree()
+	if err := tree.AddCIDR("192.0.2.0/24"); err != nil {
+		t.Fatalf("AddCIDR(IPv4) failed: %v", err)
+	}
+	if err := tree.AddCIDR("2001:db8::/32"); err != nil {
+		t.Fatalf("AddCIDR(IPv6) failed: %v", err)
+	}
+
+	mappedCIDRs := []string{
+		"::ffff:192.0.2.0/120",
+		"::ffff:192.0.2.1/128",
+		"::ffff:192.0.2.0/96",
+		"::ffff:192.0.2.0/33",
+		"::ffff:192.0.2.0/32",
+	}
+
+	for _, cidr := range mappedCIDRs {
+		err := tree.AddCIDR(cidr)
+		if err == nil {
+			t.Errorf("AddCIDR(%q) error = nil, want unsupported IPv4-mapped IPv6 error", cidr)
+		} else if !strings.Contains(err.Error(), "IPv4-mapped IPv6") {
+			t.Errorf("AddCIDR(%q) error = %q, want IPv4-mapped IPv6 message", cidr, err.Error())
+		}
+	}
+
+	// Verify existing lookups are unaffected after rejected inserts.
+	if !tree.Match("192.0.2.42") {
+		t.Errorf("expected existing IPv4 CIDR to still match")
+	}
+	if !tree.Match("::ffff:192.0.2.42") {
+		t.Errorf("expected IPv4-mapped IPv6 address lookup to still match existing IPv4 CIDR")
+	}
+	if tree.Match("198.51.100.1") {
+		t.Errorf("expected unrelated IPv4 address not to match")
+	}
+	if !tree.Match("2001:db8::1") {
+		t.Errorf("expected existing IPv6 CIDR to still match")
+	}
+	if tree.Match("2001:db9::1") {
+		t.Errorf("expected unrelated IPv6 address not to match")
+	}
+}
